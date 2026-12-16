@@ -1,0 +1,419 @@
+openapi: 3.0.3
+info:
+  title: Gaming Center Booking API
+  version: 0.1.0
+  description: |
+    REST API for browsing gaming-center devices, pricing sessions, creating and
+    cancelling bookings, and managing device status. All timestamps are
+    ISO-8601 UTC strings and all money values are integer cents.
+  contact:
+    name: NEXUS Gaming Center project team
+servers:
+  - url: http://localhost:3001
+    description: Express server (development or production build)
+  - url: http://localhost:5173
+    description: Vite development server with /api proxy
+tags:
+  - name: Health
+  - name: Devices
+  - name: Bookings
+
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      summary: Check service availability
+      responses:
+        '200':
+          description: Service is running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: gaming-center-booking-system
+                  time:
+                    type: string
+                    format: date-time
+
+  /api/devices:
+    get:
+      tags: [Devices]
+      summary: List all devices
+      responses:
+        '200':
+          description: Array of devices
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Device'
+
+  /api/devices/{id}:
+    parameters:
+      - $ref: '#/components/parameters/DeviceId'
+    get:
+      tags: [Devices]
+      summary: Get one device
+      responses:
+        '200':
+          description: The requested device
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/devices/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/DeviceId'
+    patch:
+      tags: [Devices]
+      summary: Change a device status
+      description: Only `available` and `maintenance` are accepted. A maintenance device cannot be booked.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceStatusUpdate'
+      responses:
+        '200':
+          description: Updated device
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/bookings:
+    get:
+      tags: [Bookings]
+      summary: List bookings
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [confirmed, cancelled]
+          description: Filter by booking status.
+        - name: deviceId
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+          description: Filter by device id.
+      responses:
+        '200':
+          description: Array of bookings, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Booking'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags: [Bookings]
+      summary: Create a booking
+      description: |
+        Rejects the request when the device is under maintenance or when the
+        interval overlaps a confirmed booking. Adjacent intervals are accepted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingCreateRequest'
+      responses:
+        '201':
+          description: Booking created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Conflict or device unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                conflict:
+                  value:
+                    error: This time slot conflicts with an existing booking.
+                    code: BOOKING_CONFLICT
+                maintenance:
+                  value:
+                    error: Device "VR RIG-01" is currently under maintenance.
+                    code: DEVICE_UNAVAILABLE
+
+  /api/bookings/quote:
+    post:
+      tags: [Bookings]
+      summary: Calculate a price without saving a booking
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceId, hours]
+              properties:
+                deviceId:
+                  type: integer
+                  minimum: 1
+                hours:
+                  type: number
+                  minimum: 0.0000001
+                  maximum: 24
+                  example: 2
+      responses:
+        '200':
+          description: Price breakdown
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quote'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/bookings/{id}:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+    get:
+      tags: [Bookings]
+      summary: Get one booking
+      responses:
+        '200':
+          description: The requested booking
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/bookings/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+    post:
+      tags: [Bookings]
+      summary: Cancel a confirmed booking
+      description: Frees the slot. Cancelling twice returns 409 `ALREADY_CANCELLED`.
+      responses:
+        '200':
+          description: Cancelled booking
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Booking is already cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  parameters:
+    DeviceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    BookingId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    BadRequest:
+      description: Invalid input
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+          example: VALIDATION_ERROR
+
+    Device:
+      type: object
+      required: [id, name, type, hourlyRateCents, status]
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: NEXUS PC-01
+        type:
+          type: string
+          example: Gaming PC
+        hourlyRateCents:
+          type: integer
+          minimum: 1
+          example: 600
+        status:
+          type: string
+          enum: [available, maintenance]
+
+    DeviceStatusUpdate:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [available, maintenance]
+
+    BookingCreateRequest:
+      type: object
+      required: [deviceId, customerName, startTime, hours]
+      properties:
+        deviceId:
+          type: integer
+          minimum: 1
+          example: 1
+        customerName:
+          type: string
+          minLength: 1
+          example: Alex Morgan
+        startTime:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp of the session start.
+          example: 2026-12-01T10:00:00.000Z
+        hours:
+          type: number
+          minimum: 0.0000001
+          maximum: 24
+          example: 2
+
+    Booking:
+      type: object
+      required:
+        - id
+        - deviceId
+        - deviceName
+        - customerName
+        - startTime
+        - endTime
+        - hours
+        - totalCents
+        - status
+      properties:
+        id:
+          type: integer
+          example: 1
+        deviceId:
+          type: integer
+          example: 1
+        deviceName:
+          type: string
+          example: NEXUS PC-01
+        customerName:
+          type: string
+          example: Alex Morgan
+        startTime:
+          type: string
+          format: date-time
+        endTime:
+          type: string
+          format: date-time
+        hours:
+          type: number
+          example: 2
+        subtotalCents:
+          type: integer
+          example: 1200
+        discountRate:
+          type: number
+          example: 0.1
+        discountCents:
+          type: integer
+          example: 120
+        totalCents:
+          type: integer
+          example: 1080
+        status:
+          type: string
+          enum: [confirmed, cancelled]
+        createdAt:
+          type: string
+
+    Quote:
+      type: object
+      required: [deviceId, hours, subtotalCents, totalCents]
+      properties:
+        deviceId:
+          type: integer
+        deviceName:
+          type: string
+        hourlyRateCents:
+          type: integer
+        hours:
+          type: number
+          example: 2
+        subtotalCents:
+          type: integer
+          example: 1200
+        discountRate:
+          type: number
+          example: 0.1
+        discountLabel:
+          type: string
+          nullable: true
+          example: Extended session (10%)
+        discountCents:
+          type: integer
+          example: 120
+        totalCents:
+          type: integer
+          example: 1080

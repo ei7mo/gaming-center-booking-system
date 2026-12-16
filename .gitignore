@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+data/*.db
+data/*.db-*
+.env
+.DS_Store
+*.log
+# Office lock files
+.~lock*
+~$*
